@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.0]
+
+Two-step recovery ladder for failed edits. Strike one (0.5.0 behavior,
+unchanged): `hint: The edit failed. Use the read tool to read <path>
+before editing again.` Strike two — a second consecutive failure on the
+same path: `hint: The edit failed again. Read <path> and overwrite it with
+the write tool.` When edit is not working for this model and file, the
+flat single-string overwrite is the empirically safe escape (measured in
+the author's GLM sessions: 1,449 `write` calls, 0 validation failures,
+against 100 on nested `edits[]`). Strikes are per path; a successful
+edit or `write` of the path clears them, a `read` does not (read-then-
+fail is exactly the loop the second step interrupts), and `session_start`
+clears all. Step two arms only while both `read` and `write` are active;
+without `write` the ladder stays at step one. Recovery guides remain
+untagged and never bump the `[unhappy=N]` counter.
+
+## [0.5.0]
+
+New edit-failure nudge: a failed `edit` sends `hint: The edit failed. Use
+the `read` tool to read `<path>` before editing again.` as its own
+message. A failed edit means stale content; demanding the read cuts the
+python-heredoc detour before it starts. It is a recovery guide, not a
+catch — no `[unhappy=N]` tag, no counter bump; the index stays on bash
+crimes. Arms only while `read` is active, like every other watch.
+
+## [0.4.0]
+
+Context injection: the reminder now travels as its own custom message
+(`pi.sendMessage`, `triggerTurn: false`) instead of being prepended to the
+bash tool result. The result is returned verbatim — a hint line inside
+the output reads as something the command printed; a separate
+harness-authored message, delivered after the turn's tool results are in
+history and before the next model request of the same run, keeps the
+scolding clearly scolding. The hint wording, `[unhappy=N]` tagging, one
+bump per caught command, and toolset-aware arming are unchanged.
+
 ## [0.3.0]
 
 Back to the original shape, minus grep — exactly two watches remain:
