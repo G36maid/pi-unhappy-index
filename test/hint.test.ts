@@ -20,8 +20,15 @@ describe("hintsFor", () => {
     ]) {
       const hints = hintsFor(cmd);
       expect(hints).toHaveLength(1);
-      expect(hints[0]).toBe("hint: Do not edit files with `python`. Use the `edit` tool to edit.");
+      expect(hints[0]).toBe(
+        "hint: Do not edit files with `python`. Use the `edit` tool to edit. If you are not editing a file, that is fine.",
+      );
     }
+  });
+
+  test("cat carries no caveat — only the python hint states its own exemption", () => {
+    expect(hintsFor("cat x")[0]).not.toContain("fine");
+    expect(hintsFor("python3 x")[0]).toContain("If you are not editing a file, that is fine.");
   });
 
   test("nothing else is watched — grep, find, ls, head/tail, sed -i are the happy path", () => {

@@ -5,7 +5,8 @@
  * edit wall:
  *
  *   cat        → hint: Do not read files with `cat`. Use the `read` tool to read.
- *   python     → hint: Do not edit files with `python`. Use the `edit` tool to edit.
+ *   python     → hint: Do not edit files with `python`. Use the `edit` tool to
+ *                edit. If you are not editing a file, that is fine.
  *   edit err   → hint: The edit failed. Use the `read` tool to read `<path>`
  *                before editing again.
  *   edit err×2 → hint: The edit failed again. Read `<path>` and overwrite it
@@ -65,6 +66,15 @@ export interface Watch {
   trigger: RegExp;
   /** What the command was doing in the shell instead. */
   offense: string;
+  /**
+   * Final sentence for watches whose trigger over-matches: the python
+   * regex fires on computation and script runs too (measured: 54% of
+   * hints in the author's sessions hit legitimate usage, and the model
+   * sometimes switched to node/jq in alarm), so the hint states the
+   * exemption itself — if the command was not editing a file, that is
+   * fine.
+   */
+  caveat?: string;
 }
 
 /** One watch per crime: cat stands in for read, python (heredoc after an edit wall) for edit. */
@@ -78,6 +88,7 @@ export const WATCHES: Watch[] = [
     target: "edit",
     trigger: /\bpython3?\b/,
     offense: "edit files with `python`",
+    caveat: "If you are not editing a file, that is fine.",
   },
 ];
 
@@ -97,7 +108,10 @@ export function hintsFor(command: unknown, activeTools?: Iterable<string>): stri
   const active = new Set(activeTools ?? WATCHES.map((w) => w.target));
   return WATCHES.filter((w) => active.has(w.target))
     .filter((w) => w.trigger.test(command))
-    .map((w) => `hint: Do not ${w.offense}. Use the \`${w.target}\` tool ${PURPOSE[w.target]}.`);
+    .map((w) => {
+      const hint = `hint: Do not ${w.offense}. Use the \`${w.target}\` tool ${PURPOSE[w.target]}.`;
+      return w.caveat ? `${hint} ${w.caveat}` : hint;
+    });
 }
 
 /** customType for the reminder messages; the tag lives in the first line. */
