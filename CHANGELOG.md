@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.1]
+
+The python hint now states its own exemption: "If you are not editing a
+file, that is fine." The trigger matches any `python` in a bash command,
+but measured across the author's sessions 54% of the hints it fired hit
+computation (`python -c` for math/JSON) or plain script runs that were
+doing nothing wrong — and some models responded by switching interpreters
+(node/jq/awk) in alarm instead of using `edit`. The regex stays (the
+heredoc crime it exists for is 43% of observed usage); the wording now
+keeps the scold aimed at editing, not at python.
+
 ## [0.6.0]
 
 Two-step recovery ladder for failed edits. Strike one (0.5.0 behavior,
