@@ -5,7 +5,7 @@ a two-step recovery ladder at the edit wall:
 
 ```
 hint: Do not read files with `cat`. Use the `read` tool to read.
-hint: Do not edit files with `python`. Use the `edit` tool to edit.
+hint: Do not edit files with `python`. Use the `edit` tool to edit. If you are not editing a file, that is fine.
 hint: The edit failed. Use the `read` tool to read `<path>` before editing again.
 hint: The edit failed again. Read `<path>` and overwrite it with the `write` tool.
 ```
@@ -23,10 +23,16 @@ overwrite it with `write`, whose single-string payload is the empirically
 safe shape.
 
 Getting caught bumps the unhappy index: the first reminder line starts
-with `[unhappy=N]`, where N is the number of catches so far this session.
-The edit-failure nudge is a recovery guide, not a catch: the model used
-the right tool and merely missed, so it carries no `[unhappy=N]` tag and
-never bumps the counter, which stays on bash crimes.
+with `[unhappy=N]`, where N is the number of catches so far this
+session. The python hint ends with its own exemption — "If you are not
+editing a file, that is fine" — because its trigger over-matches:
+measured across the author's sessions, 54% of python hints hit
+computation or script runs that were doing nothing wrong, and the model
+sometimes switched to node/jq in alarm instead of reaching for `edit`.
+The exemption keeps the scold aimed at the crime, not at python itself.
+The edit-ladder hints are recovery guides, not catches: the model used
+the right tool and merely missed, so they carry no `[unhappy=N]` tag
+and never bump the counter, which stays on bash crimes.
 
 ## Delivery: its own message, never the tool result
 
