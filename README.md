@@ -1,84 +1,95 @@
 # pi-unhappy-index
 
-A minimal pi coding agent extension. Two watches, one nudge each — plus
-a two-step recovery ladder at the edit wall:
+A minimal pi coding agent extension. One crime family — using the shell
+to mutate files the dedicated tools own — plus a recovery ladder and a
+redemption arc:
 
 ```
-hint: Do not read files with `cat`. Use the `read` tool to read.
+hint: Do not create or overwrite files with `cat`. Use the `write` tool to write.
 hint: Do not edit files with `python`. Use the `edit` tool to edit. If you are not editing a file, that is fine.
 hint: The edit failed. Use the `read` tool to read `<path>` before editing again.
 hint: The edit failed again. Read `<path>` and overwrite it with the `write` tool.
+[unhappy=N] good job. Keep it up until 0.
+[happy] all caught up.
 ```
 
-The python watch is the point: when the edit tool hits a wall (exact
-content match, stale after format/lint), the model reaches for a python
-heredoc, edits markdown badly, stops using edit for the rest of the
-session, and chains straight into git commit. Catching the heredoc is
-catching the loop at its head. The edit-failure ladder catches it two
-steps earlier: a failed edit means the model is working from stale
-content, so the first demand is to read the file. A second consecutive
-failure on the same path means edit is not working for this model and
-file, so the demand escalates to the flat escape — read it, then
-overwrite it with `write`, whose single-string payload is the empirically
-safe shape.
+The crime family is pure: `cat >`/heredoc stands in for write, python for
+edit. Plain `cat` reading was retired on measurement: across 223 catches
+in the author's sessions, 49% were piped filtering (the sanctioned
+verification loop), 40% were heredoc writes the old hint answered with the
+wrong tool, and only 11% matched the advice. Reads are not a crime;
+mutating files badly is.
 
-Getting caught bumps the unhappy index: the first reminder line starts
-with `[unhappy=N]`, where N is the number of catches so far this
-session. The python hint ends with its own exemption — "If you are not
-editing a file, that is fine" — because its trigger over-matches:
-measured across the author's sessions, 54% of python hints hit
-computation or script runs that were doing nothing wrong, and the model
-sometimes switched to node/jq in alarm instead of reaching for `edit`.
-The exemption keeps the scold aimed at the crime, not at python itself.
-The edit-ladder hints are recovery guides, not catches: the model used
-the right tool and merely missed, so they carry no `[unhappy=N]` tag
-and never bump the counter, which stays on bash crimes.
+## The counter is outstanding displeasure, not a rap sheet
+
+Getting caught raises the balance and sends the reminder with an
+`[unhappy=N]` tag, N = outstanding shell mutations. A successful edit or
+write redeems one strike — both shapes are the same crime, so one account
+suffices. The first redemption of a cycle is acknowledged once
+("good job, keep it up until 0"), the 1→0 crossing is settled
+("[happy] all caught up."), further redemptions are silent, and the
+balance floors at zero: clean sessions accrue nothing and there is no
+credit to farm. The model sees the current balance on its next catch,
+not the session total; the transcript preserves the peaks.
+
+The python hint ends with its own exemption — "If you are not editing a
+file, that is fine" — because its trigger over-matches: measured across
+the author's sessions, 54% of python hints hit computation or script
+runs that were doing nothing wrong, and the model sometimes switched to
+node/jq in alarm instead of reaching for `edit`. The cat trigger is
+shape-specific (an output redirect before any pipe or semicolon), so it
+needs no exemption.
+
+## The edit recovery ladder
+
+A failed edit means the model is working from stale content, so the
+first demand is to read the file. A second consecutive failure on the
+same path means edit is not working for this model and file, so the
+demand escalates to the flat escape — read it, then overwrite it with
+`write`, whose single-string payload is the empirically safe shape.
+Strikes are per path; a successful edit or `write` of the path clears
+them, a `read` does not (read-then-fail is the loop the second step
+interrupts). Ladder hints are recovery guides, not catches: no tag, no
+bump.
 
 ## Delivery: its own message, never the tool result
 
-A caught command sends the reminder as its own custom message
-(`pi.sendMessage` with `triggerTurn: false`), which pi places after the
-turn's tool results are in history and before the next model request of
-the same run. The bash result goes back verbatim: a line prepended inside
-the output reads as something the command printed, while a separate
-harness-authored message keeps the scolding clearly scolding. The
-reminder text is unchanged, and instructions never start a turn.
+Every message is sent with `pi.sendMessage` and `triggerTurn: false`,
+which pi places after the turn's tool results are in history and before
+the next model request of the same run. Tool results go back verbatim: a
+line prepended inside the output reads as something the command printed,
+while a separate harness-authored message keeps the scolding — and the
+praise — clearly authored. Instructions never start a turn.
 
 ## Why only two watches
 
-This is not enforcement — on Linux any of it can be bypassed, and the set
-of bash usages that would actually be the right call (piped grep for
-verification, head/tail on logs, sed for range reads, ls, find) cannot be
+This is not enforcement — on Linux any of it can be bypassed, and the
+set of bash usages that would actually be the right call cannot be
 enumerated. So the list stays minimal: a false trigger costs one line of
-tokens and is itself a small expression of displeasure, while every extra
-watch dilutes the counter until it counts nothing in particular. Keep the
-list at two and `[unhappy=N]` mostly counts the thing that matters.
+tokens, while every extra watch dilutes the counter until it counts
+nothing in particular. Keep the list at two and `[unhappy=N]` counts
+exactly the thing that matters: shell mutations not yet corrected.
 
 ## Toolset-aware arming
 
 Each `tool_result` re-checks `pi.getActiveTools()`; a watch fires only
-while its target tool is active. When `read` or `edit` is removed from the
-toolset, pi's own rules sanction bash for those operations, and a hint
-pointing at a tool the model cannot call is just noise. The ladder arms
-the same way: step one on `read`, step two on `read` and `write`. If the
-running core exposes no `getActiveTools()`, everything arms.
+while its target tool is active — a hint pointing at a tool the model
+cannot call is noise. cat-write arms on `write`, python on `edit`, the
+ladder on `read` and `write`. If the running core exposes no
+`getActiveTools()`, everything arms.
 
 ## How it works
 
 A single `tool_result` hook. Successful bash commands run
-`event.input.command` through `hintsFor`, matching the two watch regexes;
-each catch sends one custom message (`customType: unhappy-index`) whose
-first line carries `[unhappy=N]` and whose further lines are one hint per
-armed watch. A failed `edit` climbs the recovery ladder: strike one
-sends the read demand, a second consecutive failure on the same path
-sends the read-and-overwrite demand, both naming `event.input.path`, with
-no tag and no bump. Strikes are per path; a successful edit or `write` of
-the path clears them, a `read` does not (read-then-fail is the loop the
-second step interrupts), and `session_start` clears all. The tool result
-is never modified. Skipped on purpose: failed commands (`isError` —
-except the edit failure itself, which is the signal), nested calls
-(`parentToolCallId` — results feed a script, not the model), `write`
-failures, and other tools.
+`event.input.command` through `hintsFor`; each catch bumps the balance,
+re-arms the praise cycle, and sends one message whose first line carries
+`[unhappy=N]`. A successful `edit` or `write` (top-level, with the
+account above zero) redeems a strike and settles or acknowledges it. A
+failed `edit` climbs the recovery ladder. All state is in memory: reset
+on `session_start`, `/reload`, or process restart. Skipped on purpose:
+failed commands (`isError` — except the edit failure itself, which is
+the signal), nested calls (`parentToolCallId` — results feed a script,
+not the model), `write` failures, and reads of every kind.
 
 ## Install
 
