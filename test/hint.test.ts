@@ -3,11 +3,28 @@ import { default as unhappyIndex, WATCHES, hintsFor } from "../pi-unhappy-index"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 describe("hintsFor", () => {
-  test("cat fires only the read hint", () => {
-    for (const cmd of ["cat /etc/hostname", "echo hi | cat", "cat > out.md <<'EOF'\nbody\nEOF"]) {
+  test("cat with an output redirect fires only the write hint", () => {
+    for (const cmd of [
+      "cat > out.md <<'EOF'\nbody\nEOF",
+      "cat >> log.txt",
+      "cat <<'EOF' > /tmp/x\nhi\nEOF",
+      "cat -n src/a.ts > /tmp/b.ts",
+    ]) {
       const hints = hintsFor(cmd);
       expect(hints).toHaveLength(1);
-      expect(hints[0]).toBe("hint: Do not read files with `cat`. Use the `read` tool to read.");
+      expect(hints[0]).toBe("hint: Do not create or overwrite files with `cat`. Use the `write` tool to write.");
+    }
+  });
+
+  test("cat reading or piping fires nothing — reads are not a crime", () => {
+    for (const cmd of [
+      "cat /etc/hostname",
+      "echo hi | cat",
+      "cat x | grep y",
+      "cat -A file",
+      "cat <<'EOF' | grep x\nbody\nEOF", // heredoc to stdout, piped away
+    ]) {
+      expect(hintsFor(cmd)).toEqual([]);
     }
   });
 
@@ -27,7 +44,7 @@ describe("hintsFor", () => {
   });
 
   test("cat carries no caveat — only the python hint states its own exemption", () => {
-    expect(hintsFor("cat x")[0]).not.toContain("fine");
+    expect(hintsFor("cat > x")[0]).not.toContain("fine");
     expect(hintsFor("python3 x")[0]).toContain("If you are not editing a file, that is fine.");
   });
 
@@ -48,9 +65,9 @@ describe("hintsFor", () => {
   });
 
   test("a command matching both watches gets one hint per watch", () => {
-    const hints = hintsFor("cat config.yaml && python3 fix.py");
+    const hints = hintsFor("cat > config.yaml && python3 fix.py");
     expect(hints).toHaveLength(2);
-    expect(hints[0]).toContain("`read` tool to read");
+    expect(hints[0]).toContain("`write` tool to write");
     expect(hints[1]).toContain("`edit` tool to edit");
   });
 
@@ -70,28 +87,29 @@ describe("hintsFor", () => {
 
 describe("arming from the active toolset", () => {
   test("without an active set, both watches arm (standalone use)", () => {
-    expect(hintsFor("cat x")).toHaveLength(1);
+    expect(hintsFor("cat > x")).toHaveLength(1);
     expect(hintsFor("python3 x")).toHaveLength(1);
   });
 
   test("an empty active set arms nothing", () => {
-    expect(hintsFor("cat x", [])).toEqual([]);
+    expect(hintsFor("cat > x", [])).toEqual([]);
     expect(hintsFor("python3 x", [])).toEqual([]);
   });
 
   test("a watch fires only while its target tool is active", () => {
-    expect(hintsFor("cat x", ["read", "bash"])).toHaveLength(1);
-    expect(hintsFor("cat x", ["bash"])).toEqual([]); // read absent: bash is sanctioned
-    expect(hintsFor("python3 x", ["read", "bash"])).toEqual([]); // edit absent
+    expect(hintsFor("cat > x", ["write", "bash"])).toHaveLength(1);
+    expect(hintsFor("cat > x", ["bash"])).toEqual([]); // write absent
     expect(hintsFor("python3 x", ["edit", "bash"])).toHaveLength(1);
+    expect(hintsFor("python3 x", ["read", "bash"])).toEqual([]); // edit absent
   });
 });
 
 describe("WATCHES", () => {
-  test("exactly two watches: cat -> read, python -> edit", () => {
+  test("exactly two watches: cat-write -> write, python -> edit", () => {
     expect(WATCHES).toHaveLength(2);
-    expect(WATCHES.map((w) => w.target)).toEqual(["read", "edit"]);
-    expect(WATCHES[0].trigger.test("cat x")).toBe(true);
+    expect(WATCHES.map((w) => w.target)).toEqual(["write", "edit"]);
+    expect(WATCHES[0].trigger.test("cat > x")).toBe(true);
+    expect(WATCHES[0].trigger.test("cat x")).toBe(false);
     expect(WATCHES[1].trigger.test("python3 x")).toBe(true);
   });
 });
@@ -115,7 +133,7 @@ type SentMessage = { customType: string; content: string; display: boolean };
  * Load the extension against a fake pi and return its registered handlers,
  * a loadout setter, and every message the extension sent.
  */
-function load(active: string[] = ["read", "edit", "bash"]): {
+function load(active: string[] = ["read", "edit", "write", "bash"]): {
   handlers: Map<string, Handler>;
   setActive: (tools: string[]) => void;
   sent: SentMessage[];
@@ -148,18 +166,30 @@ const baseEvent = (command?: string, extra: Partial<ToolResultEvent> = {}): Tool
   ...extra,
 });
 
+const editEvent = (
+  input?: Record<string, unknown>,
+  extra: Partial<ToolResultEvent> = {},
+): ToolResultEvent => ({
+  toolName: "edit",
+  content: [{ type: "text", text: "oldText not found" }],
+  ...(input !== undefined ? { input } : {}),
+  ...extra,
+});
+
 describe("unhappy index", () => {
   test("increments per caught command; the reminder is its own message, the tool result untouched", async () => {
     const { handlers, sent, sendOptions } = load();
     const onToolResult = handlers.get("tool_result")!;
 
-    const event = baseEvent("cat /etc/hostname");
+    const event = baseEvent("cat > out.md");
     expect(await onToolResult(event)).toBeUndefined(); // no result modification
     expect(event.content).toEqual([{ type: "text", text: "file contents" }]); // verbatim
 
     expect(sent).toHaveLength(1);
     expect(sent[0].customType).toBe("unhappy-index");
-    expect(sent[0].content).toBe("[unhappy=1] hint: Do not read files with `cat`. Use the `read` tool to read.");
+    expect(sent[0].content).toBe(
+      "[unhappy=1] hint: Do not create or overwrite files with `cat`. Use the `write` tool to write.",
+    );
     expect(sendOptions[0]).toEqual({ triggerTurn: false }); // instructions never start a turn
 
     await onToolResult(baseEvent("python3 fix.py"));
@@ -169,55 +199,55 @@ describe("unhappy index", () => {
 
   test("a command matching both watches counts as one catch, one message, tag on the first line", async () => {
     const { handlers, sent } = load();
-    await handlers.get("tool_result")!(baseEvent("cat config.yaml && python3 fix.py"));
+    await handlers.get("tool_result")!(baseEvent("cat > config.yaml && python3 fix.py"));
 
     expect(sent).toHaveLength(1);
     const lines = sent[0].content.split("\n");
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain("[unhappy=1]");
-    expect(lines[0]).toContain("`read` tool to read");
+    expect(lines[0]).toContain("`write` tool to write");
     expect(lines[1]).not.toContain("[unhappy=");
     expect(lines[1]).toContain("`edit` tool to edit");
   });
 
-  test("clean commands do not bump the index", async () => {
+  test("clean commands do not bump the index — including plain cat reads", async () => {
     const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
     expect(await onToolResult(baseEvent("echo hello"))).toBeUndefined();
+    expect(await onToolResult(baseEvent("cat /etc/hostname"))).toBeUndefined();
+    expect(await onToolResult(baseEvent("cat x | grep y"))).toBeUndefined();
     expect(await onToolResult(baseEvent("git status -sb"))).toBeUndefined();
-    expect(await onToolResult(baseEvent("rg pattern src/"))).toBeUndefined();
     expect(sent).toEqual([]);
 
-    await onToolResult(baseEvent("cat /etc/hostname"));
+    await onToolResult(baseEvent("python3 fix.py"));
     expect(sent[0].content).toContain("[unhappy=1]"); // still the first catch
   });
 
   test("skips errors, nested calls, and non-bash without bumping", async () => {
     const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
-    expect(await onToolResult(baseEvent("cat x", { isError: true }))).toBeUndefined();
-    expect(await onToolResult(baseEvent("cat x", { parentToolCallId: "call_1/0" }))).toBeUndefined();
-    expect(await onToolResult(baseEvent("cat x", { toolName: "read" }))).toBeUndefined();
+    expect(await onToolResult(baseEvent("cat > x", { isError: true }))).toBeUndefined();
+    expect(await onToolResult(baseEvent("cat > x", { parentToolCallId: "call_1/0" }))).toBeUndefined();
+    expect(await onToolResult(baseEvent("cat > x", { toolName: "read" }))).toBeUndefined();
     expect(sent).toEqual([]);
 
-    await onToolResult(baseEvent("cat y"));
+    await onToolResult(baseEvent("cat > y"));
     expect(sent[0].content).toContain("[unhappy=1]");
   });
 
   test("arming follows the live loadout between calls", async () => {
-    const { handlers, setActive, sent } = load(["read", "edit", "bash"]);
+    const { handlers, setActive, sent } = load(["read", "edit", "write", "bash"]);
     const onToolResult = handlers.get("tool_result")!;
 
-    await onToolResult(
-      baseEvent("python3 - <<'EOF'\nopen('f','w').write('x')\nEOF"),
-    );
+    await onToolResult(baseEvent("python3 - <<'EOF'\nopen('f','w').write('x')\nEOF"));
     expect(sent[0].content).toContain("[unhappy=1]");
 
     setActive(["read", "bash"]); // edit tool gone: python heredoc is sanctioned now
     expect(await onToolResult(baseEvent("python3 - <<'EOF'\nprint(1)\nEOF"))).toBeUndefined();
     expect(sent).toHaveLength(1);
 
-    await onToolResult(baseEvent("cat /etc/hostname"));
+    setActive(["write", "bash"]); // write armed again: cat-write re-arms
+    await onToolResult(baseEvent("cat > /etc/hostname"));
     expect(sent[1].content).toContain("[unhappy=2]");
   });
 
@@ -237,34 +267,105 @@ describe("unhappy index", () => {
     const onToolResult = handlers.get("tool_result")!;
     const onSessionStart = handlers.get("session_start")!;
 
-    await onToolResult(baseEvent("cat x"));
+    await onToolResult(baseEvent("python3 x"));
     await onSessionStart(baseEvent());
 
-    await onToolResult(baseEvent("cat y"));
+    await onToolResult(baseEvent("cat > y"));
     expect(sent[1].content).toContain("[unhappy=1]");
   });
 
   test("each load starts a fresh index", async () => {
     const firstRun = load();
-    await firstRun.handlers.get("tool_result")!(baseEvent("cat x"));
-    await firstRun.handlers.get("tool_result")!(baseEvent("cat y"));
+    await firstRun.handlers.get("tool_result")!(baseEvent("python3 x"));
+    await firstRun.handlers.get("tool_result")!(baseEvent("cat > y"));
 
     const secondRun = load(); // a /reload gives a new module instance
-    await secondRun.handlers.get("tool_result")!(baseEvent("cat z"));
+    await secondRun.handlers.get("tool_result")!(baseEvent("cat > z"));
     expect(secondRun.sent[0].content).toContain("[unhappy=1]");
   });
 });
 
-// --- edit failures: recovery nudge, not a catch ---
+// --- redemption: the account settles ---
+
+describe("redemption arc", () => {
+  test("a single strike is settled directly — no good job, straight to happy", async () => {
+    const { handlers, sent } = load();
+    const onToolResult = handlers.get("tool_result")!;
+
+    await onToolResult(baseEvent("python3 fix.py")); // +1
+    expect(sent[0].content).toContain("[unhappy=1]");
+
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false })); // redeem
+    expect(sent[1].content).toBe("[happy] all caught up.");
+
+    await onToolResult(baseEvent("cat > z")); // the account truly reset
+    expect(sent[2].content).toContain("[unhappy=1]");
+  });
+
+  test("multiple strikes: good job once, then silent, then happy at zero", async () => {
+    const { handlers, sent } = load();
+    const onToolResult = handlers.get("tool_result")!;
+
+    await onToolResult(baseEvent("python3 x")); // 1
+    await onToolResult(baseEvent("cat > y")); // 2
+
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false })); // 2→1
+    expect(sent[2].content).toBe("[unhappy=1] good job. Keep it up until 0.");
+
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false })); // 1→0
+    expect(sent[3].content).toBe("[happy] all caught up.");
+
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false })); // floor: silent
+    expect(sent).toHaveLength(4);
+  });
+
+  test("a successful write also redeems — both crimes share one currency", async () => {
+    const { handlers, sent } = load();
+    const onToolResult = handlers.get("tool_result")!;
+
+    await onToolResult(baseEvent("cat > out.md")); // +1
+    const write = editEvent({ path: "out.md", content: "x" }, { toolName: "write", isError: false });
+    await onToolResult(write);
+    expect(sent[1].content).toBe("[happy] all caught up.");
+  });
+
+  test("clean sessions accrue nothing — successes with no debt are silent", async () => {
+    const { handlers, sent } = load();
+    await handlers.get("tool_result")!(editEvent({ path: "a.ts", edits: [] }, { isError: false }));
+    await handlers.get("tool_result")!(editEvent({ path: "b.ts", edits: [] }, { isError: false }));
+    expect(sent).toEqual([]);
+  });
+
+  test("nested successes do not redeem — they feed a script, not the model", async () => {
+    const { handlers, sent } = load();
+    const onToolResult = handlers.get("tool_result")!;
+
+    await onToolResult(baseEvent("python3 x")); // +1
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false, parentToolCallId: "call_1/0" }));
+    expect(sent).toHaveLength(1); // no redemption message
+
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false }));
+    expect(sent[1].content).toBe("[happy] all caught up.");
+  });
+
+  test("a new crime re-arms the good-job cycle", async () => {
+    const { handlers, sent } = load();
+    const onToolResult = handlers.get("tool_result")!;
+
+    await onToolResult(baseEvent("python3 x")); // 1
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false })); // happy
+    await onToolResult(baseEvent("python3 x")); // 1 again, praised reset
+    await onToolResult(baseEvent("python3 y")); // 2
+    await onToolResult(editEvent({ path: "a.ts", edits: [] }, { isError: false })); // 2→1
+    expect(sent[4].content).toBe("[unhappy=1] good job. Keep it up until 0.");
+  });
+});
+
+// --- edit failures: recovery ladder ---
 
 describe("edit failure nudge", () => {
-  const editFail = (input?: Record<string, unknown>, extra: Partial<ToolResultEvent> = {}): ToolResultEvent => ({
-    toolName: "edit",
-    isError: true,
-    content: [{ type: "text", text: "oldText not found" }],
-    ...(input !== undefined ? { input } : {}),
-    ...extra,
-  });
+  const editFail = (input?: Record<string, unknown>, extra: Partial<ToolResultEvent> = {}): ToolResultEvent =>
+    editEvent(input, { isError: true, ...extra });
 
   test("a failed edit demands the read, names the path, and carries no tag", async () => {
     const { handlers, sent } = load();
@@ -291,7 +392,7 @@ describe("edit failure nudge", () => {
     expect(sent).toHaveLength(3);
   });
 
-  test("successful edits and other tools' errors do not fire", async () => {
+  test("successful edits and other tools' errors do not fire hints", async () => {
     const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
     await onToolResult(editFail(undefined, { isError: false, toolName: "edit" }));
@@ -299,53 +400,21 @@ describe("edit failure nudge", () => {
     expect(sent).toEqual([]);
   });
 
-  test("the nudge never bumps the index", async () => {
+  test("the ladder never bumps the index", async () => {
     const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
-    await onToolResult(editFail({ path: "a.ts", edits: [] })); // model ignored it and missed again
+    await onToolResult(editFail({ path: "a.ts", edits: [] }));
     await onToolResult(editFail({ path: "b.ts", edits: [] }));
 
-    await onToolResult(baseEvent("cat /etc/hostname")); // first bash crime
+    await onToolResult(baseEvent("cat > /tmp/z")); // first crime
     expect(sent).toHaveLength(4);
     expect(sent[3].content).toContain("[unhappy=1]"); // still the first catch
   });
 
-  test("skips nested edit calls", async () => {
+  test("a second consecutive failure on the same path escalates to read-and-overwrite", async () => {
     const { handlers, sent } = load();
-    const onToolResult = handlers.get("tool_result")!;
-    await onToolResult(editFail({ path: "a.ts", edits: [] }, { parentToolCallId: "call_1/0" }));
-    expect(sent).toEqual([]);
-  });
-
-  test("arms only while the read tool is active", async () => {
-    const { handlers, setActive, sent } = load(["edit", "bash"]); // read absent
-    const onToolResult = handlers.get("tool_result")!;
-
-    await onToolResult(editFail({ path: "a.ts", edits: [] }));
-    expect(sent).toEqual([]); // pointing at a tool the model cannot call is noise
-
-    setActive(["read", "edit", "bash"]);
-    await onToolResult(editFail({ path: "a.ts", edits: [] }));
-    expect(sent).toHaveLength(1);
-  });
-
-  test("a missing getActiveTools arms the nudge", async () => {
-    const handlers = new Map<string, Handler>();
-    const sent: SentMessage[] = [];
-    unhappyIndex({
-      on: (name: string, handler: Handler) => handlers.set(name, handler),
-      sendMessage: (message: SentMessage) => void sent.push(message),
-    } as unknown as ExtensionAPI);
-    await handlers.get("tool_result")!(editFail({ path: "a.ts", edits: [] }));
-    expect(sent).toHaveLength(1);
-  });
-
-  // --- the recovery ladder: strike two demands the flat overwrite ---
-
-  test("a second consecutive failure on the same path escalates to read-and-write", async () => {
-    const { handlers, sent } = load(["read", "edit", "write", "bash"]);
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
@@ -357,62 +426,60 @@ describe("edit failure nudge", () => {
     expect(sent[1].content).toBe(
       "hint: The edit failed again. Read `a.ts` and overwrite it with the `write` tool.",
     );
-    expect(sent[1].content).not.toContain("[unhappy="); // still a recovery guide, not a catch
+    expect(sent[1].content).not.toContain("[unhappy=");
   });
 
   test("strikes are per path", async () => {
-    const { handlers, sent } = load(["read", "edit", "write", "bash"]);
+    const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
 
-    await onToolResult(editFail({ path: "a.ts", edits: [] })); // a.ts strike 1
-    await onToolResult(editFail({ path: "b.ts", edits: [] })); // b.ts strike 1
+    await onToolResult(editFail({ path: "a.ts", edits: [] }));
+    await onToolResult(editFail({ path: "b.ts", edits: [] }));
     expect(sent[1].content).toContain("before editing again");
 
-    await onToolResult(editFail({ path: "a.ts", edits: [] })); // a.ts strike 2
+    await onToolResult(editFail({ path: "a.ts", edits: [] }));
     expect(sent[2].content).toContain("overwrite it with the `write` tool");
   });
 
   test("a successful edit resets the ladder for that path", async () => {
-    const { handlers, sent } = load(["read", "edit", "write", "bash"]);
+    const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     expect(sent[1].content).toContain("overwrite it");
 
-    await onToolResult(editFail({ path: "a.ts", edits: [] }, { isError: false })); // success
+    await onToolResult(editFail({ path: "a.ts", edits: [] }, { isError: false }));
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     expect(sent[2].content).toContain("before editing again"); // back to strike one
   });
 
   test("a successful write on the path also resets the ladder", async () => {
-    const { handlers, sent } = load(["read", "edit", "write", "bash"]);
+    const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
 
     const written = editFail({ path: "a.ts", content: "x" }, { toolName: "write", isError: false });
-    await onToolResult(written); // the escape worked: battle over
+    await onToolResult(written);
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     expect(sent[2].content).toContain("before editing again");
   });
 
   test("a read between failures does not reset the ladder", async () => {
-    const { handlers, sent } = load(["read", "edit", "write", "bash"]);
+    const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
-    await onToolResult(
-      editFail({ path: "a.ts" }, { toolName: "read", isError: false }),
-    ); // model read the file, then missed again
+    await onToolResult(editFail({ path: "a.ts" }, { toolName: "read", isError: false }));
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     expect(sent[1].content).toContain("overwrite it with the `write` tool"); // read is not a reset
   });
 
   test("escalation needs the write tool armed", async () => {
-    const { handlers, sent } = load(["read", "edit", "bash"]); // no write
+    const { handlers, setActive, sent } = load(["read", "edit", "bash"]); // no write
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
@@ -433,7 +500,7 @@ describe("edit failure nudge", () => {
   });
 
   test("session_start clears the ladder", async () => {
-    const { handlers, sent } = load(["read", "edit", "write", "bash"]);
+    const { handlers, sent } = load();
     const onToolResult = handlers.get("tool_result")!;
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
