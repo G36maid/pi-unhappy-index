@@ -1,7 +1,7 @@
 {
   "name": "pi-unhappy-index",
-  "version": "0.6.1",
-  "description": "Two bash watches (cat -> read, python -> edit) that nudge the model back to the dedicated tools via injected messages, a two-step read-then-overwrite ladder on failed edits, plus an unhappy index of every catch.",
+  "version": "0.7.0",
+  "description": "Watches shell-based file mutations (cat-redirect -> write, python -> edit) with a redemption arc: successful edit/write pays down the balance, [happy] marks it settled, plus an edit recovery ladder and an unhappy index of outstanding displeasure.",
   "keywords": ["pi-package"],
   "type": "module",
   "scripts": {

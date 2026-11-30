@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.0]
+
+The counter becomes outstanding displeasure, and the crime family becomes
+pure shell-based file mutation.
+
+- **cat-read is retired.** Measured across 223 catches in the author's
+  sessions: 49% were piped filtering (the sanctioned verification loop),
+  40% were heredoc writes the old hint answered with the wrong tool
+  ("use read"), only 11% matched the advice. Reads are not a crime.
+- **cat-write is kept, retargeted to `write`.** `cat >`/heredoc output
+  redirects are a write-tool substitution: "Do not create or overwrite
+  files with `cat`. Use the `write` tool." The trigger is shape-specific
+  (`cat` with an output redirect before any pipe or semicolon), so it
+  needs no exemption sentence.
+- **Redemption arc.** A successful `edit` or `write` redeems one strike
+  (both shapes are the same crime — one account). First redemption of a
+  cycle: `[unhappy=N] good job. Keep it up until 0.` (once). Reaching
+  zero: `[happy] all caught up.` Further redemptions are silent; the
+  balance floors at 0; a new catch re-arms the praise cycle.
+
 ## [0.6.1]
 
 The python hint now states its own exemption: "If you are not editing a
