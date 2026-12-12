@@ -42,6 +42,10 @@ needs no exemption.
 
 ## The edit recovery ladder
 
+The ladder ships as a separate extension, `edit-recovery-ladder.ts`, so
+the two mechanisms can be enabled and measured independently via
+`pi config`.
+
 A failed edit means the model is working from stale content, so the
 first demand is to read the file. A second consecutive failure on the
 same path means edit is not working for this model and file, so the
@@ -80,13 +84,16 @@ ladder on `read` and `write`. If the running core exposes no
 
 ## How it works
 
-A single `tool_result` hook. Successful bash commands run
-`event.input.command` through `hintsFor`; each catch bumps the balance,
-re-arms the praise cycle, and sends one message whose first line carries
-`[unhappy=N]`. A successful `edit` or `write` (top-level, with the
-account above zero) redeems a strike and settles or acknowledges it. A
-failed `edit` climbs the recovery ladder. All state is in memory: reset
-on `session_start`, `/reload`, or process restart. Skipped on purpose:
+Each extension registers its own `tool_result` hook. In
+pi-unhappy-index, successful bash commands run `event.input.command`
+through `hintsFor`; each catch bumps the balance, re-arms the praise
+cycle, and sends one message whose first line carries `[unhappy=N]`. A
+successful `edit` or `write` (top-level, with the account above zero)
+redeems a strike and settles or acknowledges it. In
+edit-recovery-ladder, a failed `edit` climbs the recovery ladder and a
+successful `edit` or `write` of the path clears its strikes. All state
+is in memory: reset on `session_start`, `/reload`, or process restart.
+Skipped on purpose:
 failed commands (`isError` — except the edit failure itself, which is
 the signal), nested calls (`parentToolCallId` — results feed a script,
 not the model), `write` failures, and reads of every kind.
