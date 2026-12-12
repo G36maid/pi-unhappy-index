@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0]
+
+The package now serves two extensions, split so the mechanisms can be
+enabled and measured independently via `pi config`:
+
+- **pi-unhappy-index.ts** — the crime watches (cat-write, python) and
+  the outstanding-displeasure counter with its redemption arc. Edit
+  failures no longer touch it.
+- **edit-recovery-ladder.ts** — the two-step edit failure ladder
+  (read → read-and-overwrite), extracted unchanged. Its messages carry
+  the new `edit-recovery-ladder` customType instead of `unhappy-index`.
+
+The ladder's hint wording, per-path strikes, and toolset arming are
+unchanged; disabling one extension no longer disables the other.
+
 ## [0.7.0]
 
 The counter becomes outstanding displeasure, and the crime family becomes

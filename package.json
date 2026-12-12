@@ -1,6 +1,6 @@
 {
   "name": "pi-unhappy-index",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Watches shell-based file mutations (cat-redirect -> write, python -> edit) with a redemption arc: successful edit/write pays down the balance, [happy] marks it settled, plus an edit recovery ladder and an unhappy index of outstanding displeasure.",
   "keywords": ["pi-package"],
   "type": "module",
@@ -11,6 +11,6 @@
     "@earendil-works/pi-coding-agent": "*"
   },
   "pi": {
-    "extensions": ["./pi-unhappy-index.ts"]
+    "extensions": ["./pi-unhappy-index.ts", "./edit-recovery-ladder.ts"]
   }
 }
