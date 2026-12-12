@@ -1,16 +1,14 @@
 /**
  * pi-unhappy-index — a minimal pi coding agent extension.
  *
- * One crime family (shell-based file mutation), two shapes, a recovery
- * ladder, and a redemption arc:
+ * One crime family (shell-based file mutation), two shapes, a redemption
+ * arc. The edit recovery ladder lives in its own extension,
+ * edit-recovery-ladder.ts, so the two mechanisms can be enabled and
+ * measured independently:
  *
  *   cat >      → hint: Do not create or overwrite files with `cat`. Use the `write` tool.
  *   python     → hint: Do not edit files with `python`. Use the `edit` tool to edit.
  *                If you are not editing a file, that is fine.
- *   edit err   → hint: The edit failed. Use the `read` tool to read `<path>`
- *                before editing again.
- *   edit err×2 → hint: The edit failed again. Read `<path>` and overwrite it
- *                with the `write` tool.
  *   redeem     → [unhappy=N] good job. Keep it up until 0.   (once per cycle)
  *   settle     → [happy] all caught up.                      (on reaching 0)
  *
@@ -39,14 +37,10 @@
  * cat trigger is shape-specific (an output redirect before any pipe or
  * semicolon), so it needs no exemption.
  *
- * The edit recovery ladder catches the loop before it starts: a failed
- * edit means stale content, so the first demand is to read the file; a
- * second consecutive failure on the same path means edit is not working
- * for this model and file, so the demand escalates to the flat escape —
- * read it, then overwrite it with write, whose single-string payload is
- * the empirically safe shape. Strikes are per path, cleared by a
- * successful edit or write of that path — never by a read, because
- * read-then-fail is the loop the second strike interrupts.
+ * The edit recovery ladder is a separate extension: a failed edit means
+ * stale content, so its first demand is to read the file; a second
+ * consecutive failure on the same path escalates to the flat escape —
+ * read it, then overwrite it with write. See edit-recovery-ladder.ts.
  *
  * Delivery is context injection, not result mutation: every message is
  * sent with `pi.sendMessage(..., { triggerTurn: false })` and lands as
@@ -56,8 +50,8 @@
  *
  * Watches arm from the live toolset: each result re-checks
  * `pi.getActiveTools()`, and a hint pointing at a tool the model cannot
- * call is noise (cat-write arms on `write`, python on `edit`, the ladder
- * on `read` and `write`). If the running core exposes no
+ * call is noise (cat-write arms on `write`, python on `edit`). If the
+ * running core exposes no
  * `getActiveTools()`, everything arms. All state is in memory: reset on
  * session start, /reload, or process restart. No command analysis
  * beyond the trigger regexes.
@@ -128,18 +122,10 @@ export default function (pi: ExtensionAPI) {
   let unhappy = 0;
   /** One "good job" per crime cycle. */
   let praised = false;
-  /**
-   * Consecutive failed edits per path — the recovery ladder. Strike one
-   * asks for a read; strike two demands the flat overwrite. A successful
-   * edit or write of the path clears it; a read does not (read, fail,
-   * read, fail is exactly the loop the second strike interrupts).
-   */
-  let editStrikes = new Map<string, number>();
 
   pi.on("session_start", async () => {
     unhappy = 0;
     praised = false;
-    editStrikes = new Map();
   });
 
   pi.on("tool_result", async (event) => {
@@ -165,41 +151,16 @@ export default function (pi: ExtensionAPI) {
       return undefined;
     }
 
-    // edit and write: redemption on success, the recovery ladder on edit failure
+    // edit and write: redemption on success
     if (event.toolName === "edit" || event.toolName === "write") {
-      const path = (event.input as Record<string, unknown> | undefined)?.path;
-      const key = typeof path === "string" && path.length > 0 ? path : "";
-
-      if (!event.isError) {
-        if (key) editStrikes.delete(key); // success ends the ladder for this path
-        if (unhappy > 0) {
-          unhappy -= 1;
-          let content: string;
-          if (unhappy === 0) content = "[happy] all caught up.";
-          else if (!praised) {
-            praised = true;
-            content = `[unhappy=${unhappy}] good job. Keep it up until 0.`;
-          } else return undefined; // silent redemption mid-cycle
-          await pi.sendMessage(
-            { customType: CUSTOM_TYPE, content, display: true },
-            { triggerTurn: false },
-          );
-        }
-        return undefined;
-      }
-
-      if (event.toolName !== "edit") return undefined; // write failures are not watched
-
-      const strikes = (editStrikes.get(key) ?? 0) + 1;
-      if (key) editStrikes.set(key, strikes);
-      // a hint naming a tool the model cannot call is noise
-      const armed = (tool: string) => activeTools === undefined || new Set(activeTools).has(tool);
-      const escalate = strikes >= 2 && armed("read") && armed("write");
-      if (!escalate && !armed("read")) return undefined;
-      const what = key ? `\`${key}\`` : "the file";
-      const content = escalate
-        ? `hint: The edit failed again. Read ${what} and overwrite it with the \`write\` tool.`
-        : `hint: The edit failed. Use the \`read\` tool to read ${what} before editing again.`;
+      if (event.isError || unhappy === 0) return undefined;
+      unhappy -= 1;
+      let content: string;
+      if (unhappy === 0) content = "[happy] all caught up.";
+      else if (!praised) {
+        praised = true;
+        content = `[unhappy=${unhappy}] good job. Keep it up until 0.`;
+      } else return undefined; // silent redemption mid-cycle
       await pi.sendMessage(
         { customType: CUSTOM_TYPE, content, display: true },
         { triggerTurn: false },

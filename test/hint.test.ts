@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { default as unhappyIndex, WATCHES, hintsFor } from "../pi-unhappy-index";
+import { default as editRecoveryLadder } from "../edit-recovery-ladder";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 describe("hintsFor", () => {
@@ -133,7 +134,10 @@ type SentMessage = { customType: string; content: string; display: boolean };
  * Load the extension against a fake pi and return its registered handlers,
  * a loadout setter, and every message the extension sent.
  */
-function load(active: string[] = ["read", "edit", "write", "bash"]): {
+function load(
+  active: string[] = ["read", "edit", "write", "bash"],
+  factory: (pi: ExtensionAPI) => void = unhappyIndex,
+): {
   handlers: Map<string, Handler>;
   setActive: (tools: string[]) => void;
   sent: SentMessage[];
@@ -143,7 +147,7 @@ function load(active: string[] = ["read", "edit", "write", "bash"]): {
   const sent: SentMessage[] = [];
   const sendOptions: unknown[] = [];
   let current = active;
-  unhappyIndex({
+  factory({
     on: (name: string, handler: Handler) => handlers.set(name, handler),
     getActiveTools: () => current,
     sendMessage: (message: SentMessage, options?: unknown) => {
@@ -158,6 +162,10 @@ function load(active: string[] = ["read", "edit", "write", "bash"]): {
     sendOptions,
   };
 }
+
+/** Load the edit-recovery-ladder extension in isolation. */
+const ladderLoad = (active: string[] = ["read", "edit", "write", "bash"]) =>
+  load(active, editRecoveryLadder);
 
 const baseEvent = (command?: string, extra: Partial<ToolResultEvent> = {}): ToolResultEvent => ({
   toolName: "bash",
@@ -366,6 +374,7 @@ describe("redemption arc", () => {
 describe("edit failure nudge", () => {
   const editFail = (input?: Record<string, unknown>, extra: Partial<ToolResultEvent> = {}): ToolResultEvent =>
     editEvent(input, { isError: true, ...extra });
+  const load = (active?: string[]) => ladderLoad(active);
 
   test("a failed edit demands the read, names the path, and carries no tag", async () => {
     const { handlers, sent } = load();
@@ -401,8 +410,25 @@ describe("edit failure nudge", () => {
   });
 
   test("the ladder never bumps the index", async () => {
-    const { handlers, sent } = load();
-    const onToolResult = handlers.get("tool_result")!;
+    // both extensions together, as they ship by default
+    const byName = new Map<string, Handler[]>();
+    const sent: SentMessage[] = [];
+    const api = {
+      on: (name: string, handler: Handler) => {
+        const list = byName.get(name) ?? [];
+        list.push(handler);
+        byName.set(name, list);
+      },
+      getActiveTools: () => ["read", "edit", "write", "bash"],
+      sendMessage: (message: SentMessage) => {
+        sent.push(message);
+      },
+    } as unknown as ExtensionAPI;
+    unhappyIndex(api);
+    editRecoveryLadder(api);
+    const onToolResult = async (event: ToolResultEvent) => {
+      for (const handler of byName.get("tool_result") ?? []) await handler(event);
+    };
 
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
     await onToolResult(editFail({ path: "a.ts", edits: [] }));
@@ -410,7 +436,8 @@ describe("edit failure nudge", () => {
 
     await onToolResult(baseEvent("cat > /tmp/z")); // first crime
     expect(sent).toHaveLength(4);
-    expect(sent[3].content).toContain("[unhappy=1]"); // still the first catch
+    expect(sent[3].content).toContain("[unhappy=1]"); // the catch, tagged
+    expect(sent[3].content).not.toContain("before editing again"); // ladder messages carry no tag
   });
 
   test("a second consecutive failure on the same path escalates to read-and-overwrite", async () => {
